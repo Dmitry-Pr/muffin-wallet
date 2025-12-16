@@ -5,13 +5,18 @@ plugins {
     id 'io.spring.dependency-management' apply false
     id 'org.springframework.boot' apply false
     id 'org.openapi.generator' apply false
-    id 'com.google.cloud.tools.jib' apply false
+    id 'com.google.cloud.tools.jib' version '3.4.4' apply false
 }
 
 subprojects {
     apply plugin: 'java'
     apply plugin: 'io.freefair.lombok'
     apply plugin: 'io.spring.dependency-management'
+
+    java {
+        sourceCompatibility = '21'
+        targetCompatibility = '21'
+    }
 
     dependencyManagement {
         imports {
@@ -29,6 +34,12 @@ subprojects {
             dependency "io.zonky.test:embedded-postgres:$embeddedPostgresVersion"
             dependency "io.zonky.test:embedded-database-spring-test:$embededDatabaseSpringTestVersion"
         }
+    }
+
+    dependencies {
+        implementation 'io.micrometer:micrometer-tracing-bridge-otel'
+        implementation 'io.opentelemetry:opentelemetry-exporter-zipkin'
+        implementation 'io.opentelemetry:opentelemetry-extension-trace-propagators'
     }
 
     repositories {

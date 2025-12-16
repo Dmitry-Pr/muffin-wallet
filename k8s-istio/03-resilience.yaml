@@ -1,0 +1,28 @@
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: currency-resilience
+spec:
+  hosts:
+    - muffin-currency
+  http:
+    - route:
+        - destination:
+            host: muffin-currency
+      timeout: 2s
+      retries:
+        attempts: 3
+        perTryTimeout: 500ms
+        retryOn: 5xx,gateway-error,connect-failure,refused-stream
+---
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: currency-circuit-breaker
+spec:
+  host: muffin-currency
+  trafficPolicy:
+    connectionPool:
+      http:
+        http1MaxPendingRequests: 100
+        maxRequestsPerConnection: 10

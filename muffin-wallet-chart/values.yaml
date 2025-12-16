@@ -1,8 +1,8 @@
 replicaCount: 3
 
 image:
-  repository: aadan1lov/muffin-wallet
-  tag: "1.1.0"
+  repository: ghcr.io/dmitry-pr/muffin-wallet
+  tag: "v1.3"
   pullPolicy: Always
 
 containerPort: 8081
@@ -13,7 +13,7 @@ service:
   targetPort: 8081
 
 ingress:
-  enabled: true
+  enabled: false
   className: nginx
   host: muffin-wallet.com
   pathType: ImplementationSpecific
@@ -31,6 +31,7 @@ readinessProbe:
 
 env:
   JDK_JAVA_OPTIONS: "-Dspring.config.additional-location=/app/config/application.yaml"
+  OTEL_PROPAGATORS: "b3multi,tracecontext"
 
 secrets:
   SPRING_DATASOURCE_PASSWORD: "muffin-wallet"
@@ -41,14 +42,23 @@ applicationConfig: |
     port: 8081
 
   spring:
+    application:
+      name: muffin-wallet
+  
     datasource:
-      url: jdbc:postgresql://host.docker.internal:5432/muffin_wallet
+      url: jdbc:postgresql://host.minikube.internal:5432/muffin_wallet
       username: muffin-wallet
 
   currency:
     service:
       url: http://muffin-currency:8083/rate
   management:
+    tracing:
+      sampling:
+        probability: 1.0
+    zipkin:
+      tracing:
+        endpoint: "http://zipkin.istio-system:9411/api/v2/spans"
     endpoints:
       web:
         exposure:

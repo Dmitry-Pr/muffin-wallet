@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: hacker-sa
+  namespace: default
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hacker-pod
+  namespace: default
+  labels:
+    app: hacker
+spec:
+  serviceAccountName: hacker-sa
+  containers:
+    - name: curl
+      image: curlimages/curl
+      command: ["/bin/sleep", "3600"]
+      imagePullPolicy: IfNotPresent
