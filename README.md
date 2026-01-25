@@ -95,11 +95,17 @@ curl http://metrics.muffin-wallet.local/actuator/prometheus | head -20
 sum(rate(http_server_requests_seconds_count{application="muffin-wallet"}[1m])) by (method, uri)
 ```
 
+<img width="1913" height="893" alt="image" src="https://github.com/user-attachments/assets/236ca95c-37b4-4ee4-8ff0-b8f2eaaef1b5" />
+
+
 ### 2. Количество ошибок в логах приложения
 
 ```promql
 sum(rate(http_server_requests_seconds_count{application="muffin-wallet", status=~"4..|5.."}[1m])) by (status, method, uri)
 ```
+
+<img width="1910" height="853" alt="image" src="https://github.com/user-attachments/assets/4f875be7-79e0-4bae-a438-0eddb066b74c" />
+
 
 ### 3. 99-й персентиль времени ответа HTTP
 
@@ -109,11 +115,17 @@ histogram_quantile(0.99,
 ) * 1000
 ```
 
+<img width="1914" height="925" alt="image" src="https://github.com/user-attachments/assets/05147f33-9c63-41d9-99de-7e45b40026d4" />
+
+
 ### 4. Количество активных соединений к базе данных PostgreSQL
 
 ```promql
 hikaricp_connections_active{application="muffin-wallet", pool="HikariPool-1"}
 ```
+
+<img width="1918" height="791" alt="image" src="https://github.com/user-attachments/assets/21b831b5-28e9-45b4-808b-5ebc2f96e0ad" />
+
 
 ## Проверка метрик
 
