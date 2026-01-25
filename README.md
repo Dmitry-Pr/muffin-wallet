@@ -1,160 +1,160 @@
-# Muffin Wallet Project
+# Отчёт по настройке мониторинга Prometheus для muffin-wallet
 
-Микросервисная архитектура с использованием Spring Boot, Kubernetes и Istio Service Mesh.
-Проект демонстрирует реализацию безопасного взаимодействия сервисов (mTLS), управление трафиком, отказоустойчивость (Resilience) и наблюдаемость (Observability).
+## Описание выполненной работы
 
-## Предварительные требования (Prerequisites)
+Настроен мониторинг производительности приложения `muffin-wallet` в Kubernetes (minikube) с использованием Prometheus. Реализован сбор метрик приложения, включая количество запросов в секунду, процент ошибок, 99-й персентиль времени ответа и количество подключений к базе данных PostgreSQL.
 
-*   **Docker** (должен быть запущен)
-*   **Minikube** (локальный кластер Kubernetes)
-*   **Helm** и **Helmfile** (менеджеры пакетов)
-*   **Istioctl** (CLI для управления Istio)
+## Архитектура решения
 
----
+1. **Приложение muffin-wallet** развернуто в Kubernetes через Helm chart
+2. **Prometheus** развернут в docker-compose, скрейпит метрики **через Ingress**
+3. **Метрики приложения** собираются через Spring Boot Actuator (`/actuator/prometheus`)
 
-## Пошаговая инструкция по запуску
+## Инструкция по запуску
 
-### 1. Настройка кластера (Cluster Setup)
+### 1. Запуск базы данных PostgreSQL
 
-Запускаем локальный кластер с достаточным количеством ресурсов для работы Java-приложений и Service Mesh.
+```bash
+cd local-env
+docker-compose up -d
+```
+
+### 2. Запуск кластера Kubernetes (minikube)
 
 ```bash
 minikube start --cpus 4 --memory 4096 --driver=docker
 minikube addons enable metrics-server
-# Опционально: открыть веб-интерфейс кластера
-# minikube dashboard 
+minikube addons enable ingress
 ```
 
-### 2. Установка Istio (Service Mesh)
-
-Устанавливаем Istio в профиле `demo` (включает Ingress/Egress шлюзы) и включаем автоматическое внедрение прокси-контейнеров (Envoy).
+### 3. Развертывание приложения muffin-wallet
 
 ```bash
-# Установка control plane Istio
-istioctl install --set profile=demo -y
-
-# Включение sidecar-injection для namespace default
-kubectl label namespace default istio-injection=enabled
-
-# Установка аддонов для мониторинга (Prometheus, Kiali, Jaeger)
-kubectl apply -f https://raw.githubusercontent.com/istio/istio/release-1.24/samples/addons/prometheus.yaml
-kubectl apply -f https://raw.githubusercontent.com/istio/istio/release-1.24/samples/addons/kiali.yaml
-kubectl apply -f https://raw.githubusercontent.com/istio/istio/release-1.24/samples/addons/jaeger.yaml
+helmfile -f helmfile.local.yaml apply
 ```
 
-### 3. Деплой приложений (Deployment)
-
-Разворачиваем микросервисы `muffin-wallet` и `muffin-currency` через Helmfile, а также применяем конфигурации Istio.
-
+Проверка:
 ```bash
-# Установка приложений
-helmfile -f helmfile.yaml apply
-
-# Применение сетевых политик и настроек Istio
-kubectl apply -f k8s-istio/
+kubectl get pods -l app=muffin-wallet
+kubectl get svc | grep muffin-wallet
 ```
 
-### 4. Настройка доступа и Трафика
+Должны быть созданы:
+- Под `muffin-wallet-xxx` (приложение)
+- Сервис `muffin-wallet-metrics` (ClusterIP)
+- Ingress `muffin-wallet-metrics` для доступа к метрикам
 
-Для доступа к Ingress Gateway с хост-машины необходимо поднять сетевой туннель.
+### 4. Установка Ingress Controller
 
-**В отдельном терминале:**
+Проверьте, что ingress controller запущен:
+```bash
+kubectl get pods -n ingress-nginx
+```
+
+### 5. Настройка доступа к Ingress
+
+Добавьте запись в `/etc/hosts`:
+```bash
+echo "127.0.0.1 metrics.muffin-wallet.local" | sudo tee -a /etc/hosts
+```
+
+Запустите minikube tunnel (в отдельном терминале):
 ```bash
 sudo minikube tunnel
 ```
 
-**Добавьте запись в `/etc/hosts`:**
-```text
-127.0.0.1 wallet.example.com
-```
+### 6. Запуск Prometheus
 
-**Генерация нагрузки:**
-Запустите этот скрипт, чтобы наполнить систему трафиком для визуализации в Kiali/Jaeger.
+Prometheus скрейпит Ingress по `host.docker.internal:80`. В Ingress добавлено правило для этого хоста.
 
 ```bash
+cd prometheus
+docker-compose up -d
+cd ..
+```
+
+### 7. Проверка работоспособности
+
+**Проверка метрик приложения через Ingress:**
+```bash
+curl http://metrics.muffin-wallet.local/actuator/prometheus | head -20
+```
+
+**Проверка Prometheus:**
+- Откройте `http://localhost:9090`
+- Перейдите в **Status → Targets**
+- Убедитесь, что target `muffin-wallet` имеет статус **UP**
+
+## PromQL запросы для требуемых метрик
+
+Все запросы находятся в файле `prometheus/promql-queries.md`.
+
+### 1. Количество запросов в секунду по каждому методу REST API
+
+```promql
+sum(rate(http_server_requests_seconds_count{application="muffin-wallet"}[1m])) by (method, uri)
+```
+
+### 2. Количество ошибок в логах приложения
+
+```promql
+sum(rate(http_server_requests_seconds_count{application="muffin-wallet", status=~"4..|5.."}[1m])) by (status, method, uri)
+```
+
+### 3. 99-й персентиль времени ответа HTTP
+
+```promql
+histogram_quantile(0.99, 
+  sum(rate(http_server_requests_seconds_bucket{application="muffin-wallet"}[1m])) by (le, method, uri)
+) * 1000
+```
+
+### 4. Количество активных соединений к базе данных PostgreSQL
+
+```promql
+hikaricp_connections_active{application="muffin-wallet", pool="HikariPool-1"}
+```
+
+## Проверка метрик
+
+1. Откройте Prometheus UI: `http://localhost:9090`
+2. В разделе **Graph** выполните PromQL запросы из `promql-queries.md`
+3. Запустите генерацию трафика (см. ниже) — без него метрики по запросам, ошибкам и перцентилям будут пустыми.
+
+## Генерация трафика
+
+Запустите в отдельном терминале. Трафик идёт через Ingress (`metrics.muffin-wallet.local`). В цикле чередуются успешные запросы и запросы, дающие **404**, **400**, **500** — так Prometheus соберёт и ошибки в логах, и перцентили.
+
+**Сначала создайте два кошелька и подставьте их `id` в `FROM_ID` и `TO_ID`:**
+
+```bash
+# Создать кошельки, запомнить id из ответа
+curl -X POST http://metrics.muffin-wallet.local/v1/muffin-wallets \
+  -H "Content-Type: application/json" \
+  -d '{"type": "CHOKOLATE", "owner_name": "Jack"}'
+curl -X POST http://metrics.muffin-wallet.local/v1/muffin-wallets \
+  -H "Content-Type: application/json" \
+  -d '{"type": "CHOKOLATE", "owner_name": "Jill"}'
+```
+
+**Постоянная генерация трафика (успехи + 404, 400, 500):**
+
+```bash
+FROM_ID="602a9d5b-2517-4583-a81d-e3f55d4e609f"
+TO_ID="accd25af-b5ec-4b32-aacb-82a65c13d121"
+BASE="http://metrics.muffin-wallet.local"
+
 while true; do
-  curl -s -o /dev/null -w "%{http_code}\n" -X 'POST' \
-    'http://wallet.example.com/v1/muffin-wallet/bd3e7887-147f-4aae-8370-51a3618e5f6b/transaction' \
-    -H 'accept: application/json' \
-    -H 'Content-Type: application/json' \
-    -d '{ "to_muffin_wallet_id": "26470cae-f273-469f-bcd1-71f667b48cbc", "amount": 10 }'
+  curl -s -o /dev/null "$BASE/v1/muffin-wallets"
+  curl -s -o /dev/null "$BASE/v1/muffin-wallets?owner_name=Jack"
+  curl -s -o /dev/null -X POST "$BASE/v1/muffin-wallet/$FROM_ID/transaction" \
+    -H "Content-Type: application/json" \
+    -d "{\"to_muffin_wallet_id\": \"$TO_ID\", \"amount\": 10}"
+  curl -s -o /dev/null "$BASE/v1/muffin-wallet/00000000-0000-0000-0000-000000000000"   # 404
+  curl -s -o /dev/null "$BASE/v1/muffin-wallet/not-a-uuid"                               # 400
+  curl -s -o /dev/null -X POST "$BASE/v1/muffin-wallets" \
+    -H "Content-Type: application/json" \
+    -d '{"owner_name": "Owner"}'                                                          # 500
   sleep 1
 done
 ```
-
-### 5. Проверка безопасности (Security Check)
-
-Демонстрация работы **AuthorizationPolicy**. Мы создаем под "хакера" с чужим ServiceAccount и пытаемся получить доступ к защищенному сервису валют.
-
-```bash
-# 1. Создаем под "хакера" (ServiceAccount: hacker-sa)
-kubectl apply -f k8s-istio/06-hacker-test.yaml
-
-# 2. Пытаемся сделать запрос (Ожидается HTTP 403 Forbidden)
-kubectl exec -it hacker-pod -- curl -v "http://muffin-currency:8083/rate?from=PLAIN&to=CHOKOLATE"
-
-# 3. Удаляем тестовый под
-kubectl delete -f k8s-istio/06-hacker-test.yaml
-```
-
-### 6. Observability (Дашборды)
-
-```bash
-istioctl dashboard kiali      # Визуализация топологии и mTLS
-istioctl dashboard jaeger     # Распределенный трейсинг (Tracing)
-istioctl dashboard prometheus # Метрики
-```
-
-**Полезные PromQL запросы для Prometheus:**
-
-*   **RPS (Запросов в сек):**
-    `rate(istio_requests_total{destination_service_name="muffin-wallet"}[1m])`
-*   **Success Rate (%):**
-    `sum(rate(istio_requests_total{response_code!~"5.*", destination_service_name="muffin-wallet"}[1m])) / sum(rate(istio_requests_total{destination_service_name="muffin-wallet"}[1m])) * 100`
-*   **Latency (95-й перцентиль):**
-    `histogram_quantile(0.95, sum(rate(istio_request_duration_milliseconds_bucket{destination_service_name="muffin-wallet"}[1m])) by (le))`
-
----
-
-## Техническая документация
-
-В этом разделе описано назначение команд и конфигурационных файлов Istio.
-
-### Разбор команд
-
-*   `minikube addons enable metrics-server`: Включает сбор метрик CPU/RAM, необходимых для HPA и мониторинга ресурсов.
-*   `kubectl label namespace default istio-injection=enabled`: Ключевая команда для Service Mesh. Она говорит Istio автоматически внедрять контейнер `istio-proxy` (Envoy) во все поды, создаваемые в namespace `default`. Без этого Service Mesh не работает.
-*   `sudo minikube tunnel`: Создает сетевой маршрут к ClusterIP сервисам и LoadBalancer'ам (Ingress Gateway) внутри Minikube, делая их доступными по IP `127.0.0.1`.
-
-### Разбор манифестов Istio (папка `k8s-istio`)
-
-#### 1. `01-external-db.yaml` (ServiceEntry)
-Позволяет сервисам внутри Mesh обращаться к внешней базе данных.
-*   `kind: ServiceEntry`: Регистрирует внешний сервис во внутреннем реестре Istio.
-*   `hosts: ["host.minikube.internal"]`: DNS-имя хоста базы данных.
-*   `location: MESH_EXTERNAL`: Указывает, что сервис находится вне кластера.
-
-#### 2. `02-ingress.yaml` (Gateway & VirtualService)
-Управляет входящим трафиком (North-South traffic).
-*   **Gateway**: Открывает порт 80 на LoadBalancer'е Istio и слушает хост `wallet.example.com`.
-*   **VirtualService**: Маршрутизирует запросы, пришедшие на Gateway, в конкретный Kubernetes Service `muffin-wallet` на порт 80.
-
-#### 3. `03-resilience.yaml` (Resilience & Retries)
-Обеспечивает надежность взаимодействия между кошельком и сервисом валют.
-*   **VirtualService**:
-    *   `timeout: 2s`: Прерывает запрос, если сервис валют отвечает дольше 2 секунд (Fail Fast).
-    *   `retries`: Автоматически повторяет запрос до 3 раз в случае сетевых ошибок или кодов 5xx.
-*   **DestinationRule** (Circuit Breaker):
-    *   `connectionPool`: Ограничивает количество одновременных соединений и запросов (`maxPendingRequests: 100`), защищая сервис от перегрузки (DDoS или всплесков трафика).
-
-#### 4. `04-security.yaml` (Security)
-Реализует принципы Zero Trust.
-*   **PeerAuthentication**:
-    *   `mtls: mode: STRICT`: Принудительно включает взаимное TLS-шифрование для всего трафика в namespace. Трафик без шифрования отвергается.
-*   **AuthorizationPolicy**:
-    *   `action: ALLOW`: Разрешает доступ к `muffin-currency` **только** тем сервисам, у которых ServiceAccount равен `default` (то есть нашему кошельку). Любые другие источники (например, `hacker-sa`) получают 403 Forbidden.
-
-#### 5. `05-tracing.yaml` (Telemetry)
-Настройка наблюдаемости.
-*   `kind: Telemetry`:
-    *   `randomSamplingPercentage: 100.00`: Принудительно заставляет Istio отправлять трейсы для 100% запросов в Jaeger (по умолчанию собирается лишь малый процент).

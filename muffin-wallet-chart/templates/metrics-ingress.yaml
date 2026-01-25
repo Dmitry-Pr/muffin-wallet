@@ -1,0 +1,27 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "muffin-wallet.fullname" . }}-metrics
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: metrics.muffin-wallet.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "muffin-wallet.fullname" . }}-metrics
+                port:
+                  number: 8081
+    - host: host.docker.internal
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "muffin-wallet.fullname" . }}-metrics
+                port:
+                  number: 8081

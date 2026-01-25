@@ -8,6 +8,7 @@ image:
 containerPort: 8081
 
 service:
+  name: http
   type: ClusterIP
   port: 80
   targetPort: 8081
@@ -59,10 +60,14 @@ applicationConfig: |
     zipkin:
       tracing:
         endpoint: "http://zipkin.istio-system:9411/api/v2/spans"
+    metrics:
+      distribution:
+        percentiles-histogram:
+          http.server.requests: true
     endpoints:
       web:
         exposure:
-          include: health, info
+          include: health, info, prometheus
     endpoint:
       health:
         probes:
