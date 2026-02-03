@@ -4,11 +4,6 @@ info:
   description: |
     Api for transfering muffins between wallets.
   version: 1.0.0
-
-servers:
-  - url: http://localhost:8081
-    description: localhost
-
 tags:
   - name: Muffin wallet
     description: Controll of muffin wallets

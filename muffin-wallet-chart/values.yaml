@@ -59,7 +59,7 @@ applicationConfig: |
         probability: 1.0
     zipkin:
       tracing:
-        endpoint: "http://zipkin.istio-system:9411/api/v2/spans"
+        endpoint: "http://host.minikube.internal:9411/api/v2/spans"
     metrics:
       distribution:
         percentiles-histogram:
