@@ -1,6 +1,5 @@
 version: "3.0"
 services:
-
   postgres:
     image: postgres
     ports:
@@ -11,31 +10,37 @@ services:
       - POSTGRES_DB=muffin_wallet
     volumes:
       - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+
   loki:
-    image: grafana/loki:latest
+    image: grafana/loki:2.9.0
     container_name: loki
     ports:
       - "3100:3100"
     command: -config.file=/etc/loki/local-config.yaml
-
-  promtail:
-    image: grafana/promtail:latest
-    container_name: promtail
-    volumes:
-      - ./muffin-wallet-server/logs:/var/log/app:ro
-      - ./promtail-config.yaml:/etc/promtail/config.yaml
-    command: -config.file=/etc/promtail/config.yaml
-  grafana:
-    ports:
-      - "3000:3000"
-    image: grafana/grafana:latest
-    container_name: grafana
-    environment:
-      - GF_SECURITY_ADMIN_PASSWORD=admin
     restart: unless-stopped
+
   zipkin:
-    image: openzipkin/zipkin:latest
+    image: openzipkin/zipkin:2.24
     container_name: zipkin
     ports:
       - "9411:9411"
     restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:10.2.0
+    ports:
+      - "3000:3000"
+    container_name: grafana
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./logs/grafana/provisioning:/etc/grafana/provisioning
+      - ./logs/grafana/dashboards:/var/lib/grafana/dashboards
+    depends_on:
+      - loki
+    restart: unless-stopped
+
+volumes:
+  grafana-data:

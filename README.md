@@ -1,21 +1,28 @@
-# Отчёт по настройке мониторинга Prometheus для muffin-wallet
+# Отчёт по настройке логов и трейсинга muffin-wallet
 
 ## Описание выполненной работы
 
-Настроен мониторинг производительности приложения `muffin-wallet` в Kubernetes (minikube) с использованием Prometheus. Реализован сбор метрик приложения, включая количество запросов в секунду, процент ошибок, 99-й персентиль времени ответа и количество подключений к базе данных PostgreSQL.
+Настроен сбор логов и распределённого трейсинга для muffin-wallet и muffin-currency в Kubernetes (minikube). Логи собираются в Loki, трейсы — в Zipkin. Дашборд в Grafana с поиском по traceId и уровню логов.
 
 ## Архитектура решения
 
 1. **Приложение muffin-wallet** развернуто в Kubernetes через Helm chart
-2. **Prometheus** развернут в docker-compose, скрейпит метрики **через Ingress**
-3. **Метрики приложения** собираются через Spring Boot Actuator (`/actuator/prometheus`)
+2. **Loki** — агрегация логов
+3. **Grafana Alloy** — сбор логов из подов Kubernetes, отправка в Loki
+4. **Zipkin** — трейсинг
+5. **Grafana** — дашборды (логи + трейсы)
 
 ## Инструкция по запуску
 
-### 1. Запуск базы данных PostgreSQL
+Задайте абсолютные пути к проектам (подставьте свои пути):
+```bash
+export MUFFIN_WALLET_DIR=/path/to/muffin-wallet
+export MUFFIN_CURRENCY_DIR=/path/to/muffin-currency
+```
+
+### 1. Запуск PostgreSQL, Loki, Zipkin, Grafana
 
 ```bash
-cd local-env
 docker-compose up -d
 ```
 
@@ -23,107 +30,55 @@ docker-compose up -d
 
 ```bash
 minikube start --cpus 4 --memory 4096 --driver=docker
-minikube addons enable metrics-server
 minikube addons enable ingress
 ```
 
-### 3. Развертывание приложения muffin-wallet
+### 3. Сборка образов
 
 ```bash
-helmfile -f helmfile.local.yaml apply
+eval $(minikube docker-env)
+```
+
+**muffin-wallet** (из корня проекта muffin-wallet):
+```bash
+./gradlew :muffin-wallet-server:jibBuildTar
+docker load < muffin-wallet-server/build/jib-image.tar
+docker tag ghcr.io/dmitry-pr/muffin-wallet:latest muffin-wallet:local
+```
+
+**muffin-currency** (из корня проекта muffin-currency):
+```bash
+cd $MUFFIN_CURRENCY_DIR
+docker build -t muffin-currency:local .
+```
+
+### 4. Развертывание приложений
+
+```bash
+helmfile -f helmfile.local.yaml.gotmpl apply
+kubectl apply -f logs/alloy-daemonset.yaml
 ```
 
 Проверка:
 ```bash
-kubectl get pods -l app=muffin-wallet
-kubectl get svc | grep muffin-wallet
+kubectl get pods
 ```
 
-Должны быть созданы:
-- Под `muffin-wallet-xxx` (приложение)
-- Сервис `muffin-wallet-metrics` (ClusterIP)
-- Ingress `muffin-wallet-metrics` для доступа к метрикам
+### 5. Настройка доступа
 
-### 4. Установка Ingress Controller
-
-Проверьте, что ingress controller запущен:
-```bash
-kubectl get pods -n ingress-nginx
-```
-
-### 5. Настройка доступа к Ingress
-
-Добавьте запись в `/etc/hosts`:
 ```bash
 echo "127.0.0.1 metrics.muffin-wallet.local" | sudo tee -a /etc/hosts
+sudo minikube tunnel   # в отдельном терминале
 ```
 
-Запустите minikube tunnel (в отдельном терминале):
-```bash
-sudo minikube tunnel
-```
+## Проверка работоспособности
 
-### 6. Запуск Prometheus
-
-Prometheus скрейпит Ingress по `host.docker.internal:80`. В Ingress добавлено правило для этого хоста.
-
-```bash
-cd prometheus
-docker-compose up -d
-cd ..
-```
-
-### 7. Проверка работоспособности
-
-**Проверка метрик приложения через Ingress:**
-```bash
-curl http://metrics.muffin-wallet.local/actuator/prometheus | head -20
-```
-
-**Проверка Prometheus:**
-- Откройте `http://localhost:9090`
-- Перейдите в **Status → Targets**
-- Убедитесь, что target `muffin-wallet` имеет статус **UP**
-
-## PromQL запросы для требуемых метрик
-
-Все запросы находятся в файле `prometheus/promql-queries.md`.
-
-### 1. Количество запросов в секунду по каждому методу REST API
-
-```promql
-sum(rate(http_server_requests_seconds_count{application="muffin-wallet"}[1m])) by (method, uri)
-```
-
-### 2. Количество ошибок в логах приложения
-
-```promql
-sum(rate(http_server_requests_seconds_count{application="muffin-wallet", status=~"4..|5.."}[1m])) by (status, method, uri)
-```
-
-### 3. 99-й персентиль времени ответа HTTP
-
-```promql
-histogram_quantile(0.99, 
-  sum(rate(http_server_requests_seconds_bucket{application="muffin-wallet"}[1m])) by (le, method, uri)
-) * 1000
-```
-
-### 4. Количество активных соединений к базе данных PostgreSQL
-
-```promql
-hikaricp_connections_active{application="muffin-wallet", pool="HikariPool-1"}
-```
-
-## Проверка метрик
-
-1. Откройте Prometheus UI: `http://localhost:9090`
-2. В разделе **Graph** выполните PromQL запросы из `promql-queries.md`
-3. Запустите генерацию трафика (см. ниже) — без него метрики по запросам, ошибкам и перцентилям будут пустыми.
+- Loki: `curl http://localhost:3100/ready`
+- Zipkin: `curl http://localhost:9411/health`
+- Grafana: http://localhost:3000 (admin/admin)
+- Дашборд **Логи muffin-wallet** в Grafana
 
 ## Генерация трафика
-
-Запустите в отдельном терминале. Трафик идёт через Ingress (`metrics.muffin-wallet.local`). В цикле чередуются успешные запросы и запросы, дающие **404**, **400**, **500** — так Prometheus соберёт и ошибки в логах, и перцентили.
 
 **Сначала создайте два кошелька и подставьте их `id` в `FROM_ID` и `TO_ID`:**
 
